@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import './UserProfile.css';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faSearch, faArrowLeft } from '@fortawesome/free-solid-svg-icons';
+import { carregarPerfil, salvarPerfil } from '../services/profileStorage';
 
 function UserProfile() {
     const [loading, setLoading] = useState(true);
@@ -22,58 +23,24 @@ function UserProfile() {
     const fileInputRef = useRef(null);
 
     useEffect(() => {
-        const fetchUser = async () => {
-            try {
-                setLoading(true);
-                const response = await fetch('http://localhost:3001/api/user/1');
-                if (!response.ok) {
-                    throw new Error(`HTTP error! status: ${response.status}`);
-                }
-                const data = await response.json();
-
-                setNomeCompletoInput(data.nome_completo || '');
-                const formattedDate = data.data_nascimento ? new Date(data.data_nascimento).toISOString().split('T')[0] : '';
-                setDateOfBirth(formattedDate);
-                setCepInput(data.cep || '');
-                setRuaInput(data.logradouro || ''); // Usar logradouro do ViaCEP
-                setBairroInput(data.bairro || '');
-                setCidadeInput(data.localidade || '');
-                setEstadoInput(data.uf || '');
-                setBiografiaInput(data.biografia || '');
-
-                let imageSrc = null;
-                if (data.foto_perfil) {
-                    if (data.foto_perfil.startsWith('/9j/')) {
-                        imageSrc = `data:image/jpeg;base64,${data.foto_perfil}`;
-                    } else if (data.foto_perfil.startsWith('iVBORw0KGgo')) {
-                        imageSrc = `data:image/png;base64,${data.foto_perfil}`;
-                    } else if (data.foto_perfil.startsWith('R0lGODlh')) {
-                        imageSrc = `data:image/gif;base64,${data.foto_perfil}`;
-                    } else if (data.foto_perfil.startsWith('UklGR')) {
-                        imageSrc = `data:image/webp;base64,${data.foto_perfil}`;
-                    } else {
-                        imageSrc = `data:image/png;base64,${data.foto_perfil}`;
-                        console.warn("Unknown image type from backend. Attempting to display as PNG. Prefix:", data.foto_perfil.substring(0, 20));
-                    }
-                }
-                setProfileImage(imageSrc);
-
-            } catch (err) {
-                setError('Failed to load user data: ' + err.message);
-                console.error('Fetch error:', err);
-            } finally {
-                setLoading(false);
-            }
-        };
-
-        fetchUser();
+        const data = carregarPerfil();
+        setNomeCompletoInput(data.nome_completo || '');
+        setDateOfBirth(data.data_nascimento || '');
+        setCepInput(data.cep ? formatCep(data.cep) : '');
+        setRuaInput(data.rua || '');
+        setBairroInput(data.bairro || '');
+        setCidadeInput(data.cidade || '');
+        setEstadoInput(data.estado || '');
+        setBiografiaInput(data.biografia || '');
+        setProfileImage(data.foto_perfil || null);
+        setLoading(false);
     }, []);
 
     const handleCepSearch = async () => {
         const cleanCep = cepInput.replace(/[^0-9]/g, '');
 
         if (!cleanCep || cleanCep.length !== 8) {
-            setError('Invalid CEP. Please enter 8 digits.');
+            setError('CEP inválido. Digite os 8 números do CEP.');
             return;
         }
 
@@ -89,7 +56,7 @@ function UserProfile() {
             const data = await response.json();
 
             if (data.erro) {
-                setError('CEP not found.');
+                setError('CEP não encontrado.');
                 setRuaInput('');
                 setBairroInput('');
                 setCidadeInput('');
@@ -101,7 +68,7 @@ function UserProfile() {
                 setEstadoInput(data.uf || '');
             }
         } catch (err) {
-            setError('Failed to fetch CEP: ' + err.message);
+            setError('Erro ao buscar o CEP: ' + err.message);
             console.error('Error fetching CEP:', err);
         } finally {
             setLoading(false);
@@ -145,7 +112,7 @@ function UserProfile() {
         if (file) {
             const MAX_FILE_SIZE = 2 * 1024 * 1024;
             if (file.size > MAX_FILE_SIZE) {
-                setError('Image is too large. Max size: 2MB.');
+                setError('Imagem muito grande. Tamanho máximo: 2MB.');
                 setProfileImage(null);
                 if (fileInputRef.current) fileInputRef.current.value = "";
                 return;
@@ -153,7 +120,7 @@ function UserProfile() {
 
             const validImageTypes = ['image/jpeg', 'image/png', 'image/jpg', 'image/gif', 'image/bmp', 'image/webp'];
             if (!validImageTypes.includes(file.type)) {
-                setError('Invalid file type. Please select an image (JPG, PNG, GIF, BMP, WEBP).');
+                setError('Tipo de arquivo inválido. Selecione uma imagem (JPG, PNG, GIF, BMP ou WEBP).');
                 setProfileImage(null);
                 if (fileInputRef.current) fileInputRef.current.value = "";
                 return;
@@ -169,7 +136,7 @@ function UserProfile() {
                 }
             };
             reader.onerror = () => {
-                setError('Error reading image file.');
+                setError('Erro ao ler o arquivo de imagem.');
                 setProfileImage(null);
             };
             reader.readAsDataURL(file);
@@ -181,42 +148,26 @@ function UserProfile() {
         }
     };
 
-    const handleSave = async () => {
+    const handleSave = () => {
         setSaveStatus('');
         setError(null);
         setIsSaving(true);
-
-        const updatedUserData = {
-            nome_completo: nomeCompletoInput,
-            data_nascimento: dateOfBirth || null,
-            cep: cepInput.replace(/[^0-9]/g, ''),
-            rua: ruaInput,
-            bairro: bairroInput,
-            localidade: cidadeInput, // Use localidade para o backend ViaCEP
-            uf: estadoInput, // Use uf para o backend ViaCEP
-            biografia: biografiaInput || null,
-            foto_perfil: profileImage,
-        };
-
         try {
-            const response = await fetch('http://localhost:3001/api/user/1', {
-                method: 'PUT',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify(updatedUserData),
+            salvarPerfil({
+                nome_completo: nomeCompletoInput,
+                data_nascimento: dateOfBirth || null,
+                cep: cepInput.replace(/[^0-9]/g, ''),
+                rua: ruaInput,
+                bairro: bairroInput,
+                cidade: cidadeInput,
+                estado: estadoInput,
+                biografia: biografiaInput || null,
+                foto_perfil: profileImage,
             });
-
-            if (!response.ok) {
-                const errorData = await response.json();
-                const errorMessage = errorData.message || `Unknown error (Status: ${response.status})`;
-                throw new Error(`Failed to save: ${errorMessage}`);
-            }
-
-            setSaveStatus('Profile saved successfully!');
+            setSaveStatus('Perfil salvo com sucesso neste navegador!');
         } catch (err) {
-            setSaveStatus('Error saving profile: ' + err.message);
-            console.error('Error saving:', err);
+            setSaveStatus('Erro ao salvar o perfil: ' + err.message);
+            console.error('Erro ao salvar:', err);
         } finally {
             setIsSaving(false);
             setTimeout(() => setSaveStatus(''), 5000);
@@ -228,7 +179,7 @@ function UserProfile() {
     };
 
     if (loading) {
-        return <div className="profile-loading">Loading profile...</div>;
+        return <div className="profile-loading">Carregando perfil...</div>;
     }
 
     const isGeneralFetchError = error && !error.includes('CEP') && !error.includes('imagem');
@@ -248,7 +199,7 @@ function UserProfile() {
                 <div className="header-content-wrapper">
                     <div className="profile-avatar-container">
                         <img
-                            src={profileImage || 'https://via.placeholder.com/150?text=Add+Photo'}
+                            src={profileImage || 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="150" height="150"><rect width="150" height="150" fill="%23dbe4f0"/><text x="50%" y="52%" font-family="Arial" font-size="15" fill="%23555" text-anchor="middle">Adicionar foto</text></svg>'}
                             alt="Profile"
                             className="profile-avatar"
                             onClick={() => fileInputRef.current.click()}
@@ -271,7 +222,7 @@ function UserProfile() {
                                 type="text"
                                 id="nomeCompleto"
                                 className="input-field-header"
-                                placeholder="Andreza Teste"
+                                placeholder="Seu nome completo"
                                 value={nomeCompletoInput}
                                 onChange={(e) => setNomeCompletoInput(e.target.value)}
                             />
@@ -393,7 +344,7 @@ function UserProfile() {
 
             {/* O RODAPÉ DEVE ESTAR AQUI, DENTRO DO profile-container */}
             <footer className="profile-footer">
-                <p>&copy; 2025 Minha Aplicação. Todos os direitos reservados.</p>
+                <p>&copy; {new Date().getFullYear()} Meu Perfil · Desafio Sync360. Dados salvos neste navegador.</p>
             </footer>
         </div>
     );
